@@ -59,13 +59,17 @@ public class DuneDreamService extends DreamService {
         private final Paint mainPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint secPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
         private final Rect mainBounds = new Rect();
         private final Rect colonBounds = new Rect();
+        private final Rect secBounds = new Rect();
         private final Handler handler = new Handler(Looper.getMainLooper());
+        private final Calendar calendar = Calendar.getInstance();
 
         private float x = -1f, y = -1f;
         private float vx = DEFAULT_SPEED;
         private float vy = DEFAULT_SPEED;
+        private int currentBrightness = DEFAULT_BRIGHTNESS;
         private boolean running = false;
 
         private final Runnable frameRunnable = new Runnable() {
@@ -95,15 +99,17 @@ public class DuneDreamService extends DreamService {
             if (brightness < 30) brightness = 30;
             if (brightness > 255) brightness = 255;
 
-            int textColor = Color.rgb(brightness, brightness, brightness);
+            currentBrightness = brightness;
+            int color = Color.rgb(brightness, brightness, brightness);
+
             mainPaint.setTextSize((float) fontSize);
-            mainPaint.setColor(textColor);
+            mainPaint.setColor(color);
 
             dotPaint.setTextSize((float) fontSize);
-            dotPaint.setColor(textColor);
+            dotPaint.setColor(color);
 
-            secPaint.setTextSize((float) fontSize / 3f);
-            secPaint.setColor(textColor);
+            secPaint.setTextSize(fontSize / 3f);
+            secPaint.setColor(color);
 
             float dirX = (vx < 0) ? -1f : 1f;
             float dirY = (vy < 0) ? -1f : 1f;
@@ -137,6 +143,25 @@ public class DuneDreamService extends DreamService {
             super.onDetachedFromWindow();
         }
 
+        /**
+         * Вычисляет множитель яркости (от 0.0 до 1.0) с коротким плавным фронтом
+         * нарастания и затухания (160 мс), чтобы исключить резкое мерцание.
+         */
+        private float computeSmoothPulse(int millis) {
+            final float fadeMs = 160f;
+            if (millis < fadeMs) {
+                float t = millis / fadeMs;
+                return t * t * (3f - 2f * t);
+            } else if (millis < 500f) {
+                return 1f;
+            } else if (millis < 500f + fadeMs) {
+                float t = 1f - (millis - 500f) / fadeMs;
+                return t * t * (3f - 2f * t);
+            } else {
+                return 0f;
+            }
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             canvas.drawColor(Color.BLACK);
@@ -144,28 +169,29 @@ public class DuneDreamService extends DreamService {
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            Calendar cal = Calendar.getInstance();
-            int hour = cal.get(Calendar.HOUR_OF_DAY);
-            int minute = cal.get(Calendar.MINUTE);
-            int second = cal.get(Calendar.SECOND);
-            int millis = cal.get(Calendar.MILLISECOND);
+            calendar.setTimeInMillis(System.currentTimeMillis());
+            int hour = calendar.get(Calendar.HOUR_OF_DAY);
+            int minute = calendar.get(Calendar.MINUTE);
+            int second = calendar.get(Calendar.SECOND);
+            int millis = calendar.get(Calendar.MILLISECOND);
 
-            String hourStr = String.format(Locale.getDefault(), "%d", hour);
-            String colonStr = ":";
-            String minStr = String.format(Locale.getDefault(), "%02d", minute);
-            String secStr = String.format(Locale.getDefault(), "%02d", second);
-            String hmSample = hourStr + colonStr + minStr;
+            String hourStr = String.format(Locale.US, "%d", hour);
+            String minStr = String.format(Locale.US, "%02d", minute);
+            String secStr = String.format(Locale.US, "%02d", second);
+            String fullMainStr = hourStr + ":" + minStr;
 
-            mainPaint.getTextBounds(hmSample, 0, hmSample.length(), mainBounds);
-            float textHeight = mainBounds.height();
+            mainPaint.getTextBounds(fullMainStr, 0, fullMainStr.length(), mainBounds);
+            mainPaint.getTextBounds(":", 0, 1, colonBounds);
+            secPaint.getTextBounds("00", 0, 2, secBounds);
 
             float hourWidth = mainPaint.measureText(hourStr);
-            float colonWidth = mainPaint.measureText(colonStr);
+            float colonWidth = mainPaint.measureText(":");
             float minWidth = mainPaint.measureText(minStr);
             float secGap = mainPaint.getTextSize() * 0.08f;
             float secWidth = secPaint.measureText(secStr);
 
             float totalWidth = hourWidth + colonWidth + minWidth + secGap + secWidth;
+            float textHeight = mainBounds.height();
 
             if (x < 0f || y < 0f) {
                 Random r = new Random();
@@ -194,49 +220,40 @@ public class DuneDreamService extends DreamService {
                 vy = -Math.abs(vy);
             }
 
-            // Рисуем часы
+            // 1. Часы
             canvas.drawText(hourStr, x, y, mainPaint);
 
-            // Логика мигания точек двоеточия в такт секундам (500 мс горит, 500 мс погашена)
-            boolean pulseOn = millis < 500;
-            boolean topDotVisible;
-            boolean bottomDotVisible;
+            // 2. Двоеточие с коротким плавным фронтом вспыхивания и погасания
+            float pulse = computeSmoothPulse(millis);
+            float topFactor = (second < 30) ? pulse : 1f;
+            float bottomFactor = (second < 30) ? 1f : pulse;
 
-            if (second < 30) {
-                // 00..29 сек: верхняя точка мигает, нижняя горит
-                topDotVisible = pulseOn;
-                bottomDotVisible = true;
-            } else {
-                // 30..59 сек: верхняя точка горит, нижняя мигает
-                topDotVisible = true;
-                bottomDotVisible = pulseOn;
-            }
-
-            mainPaint.getTextBounds(colonStr, 0, 1, colonBounds);
             float colonX = x + hourWidth;
-            float colonTop = y + colonBounds.top;
-            float colonBottom = y + colonBounds.bottom;
-            float colonMidY = (colonTop + colonBottom) / 2f;
+            float midY = y + (colonBounds.top + colonBounds.bottom) / 2f;
 
-            if (topDotVisible) {
+            if (topFactor > 0.01f) {
+                int bTop = Math.round(currentBrightness * topFactor);
+                dotPaint.setColor(Color.rgb(bTop, bTop, bTop));
                 canvas.save();
-                canvas.clipRect(colonX - 10f, colonTop - 20f, colonX + colonWidth + 10f, colonMidY);
-                canvas.drawText(colonStr, colonX, y, dotPaint);
+                canvas.clipRect(colonX - 20f, y + colonBounds.top - 40f, colonX + colonWidth + 20f, midY);
+                canvas.drawText(":", colonX, y, dotPaint);
                 canvas.restore();
             }
 
-            if (bottomDotVisible) {
+            if (bottomFactor > 0.01f) {
+                int bBot = Math.round(currentBrightness * bottomFactor);
+                dotPaint.setColor(Color.rgb(bBot, bBot, bBot));
                 canvas.save();
-                canvas.clipRect(colonX - 10f, colonMidY, colonX + colonWidth + 10f, colonBottom + 20f);
-                canvas.drawText(colonStr, colonX, y, dotPaint);
+                canvas.clipRect(colonX - 20f, midY, colonX + colonWidth + 20f, y + colonBounds.bottom + 40f);
+                canvas.drawText(":", colonX, y, dotPaint);
                 canvas.restore();
             }
 
-            // Рисуем минуты
+            // 3. Минуты
             float minX = colonX + colonWidth;
             canvas.drawText(minStr, minX, y, mainPaint);
 
-            // Рисуем секунды правее минут (размер 1/3 от основного шрифта) на той же базовой линии
+            // 4. Секунды (1/3 от основного шрифта)
             float secX = minX + minWidth + secGap;
             canvas.drawText(secStr, secX, y, secPaint);
         }
