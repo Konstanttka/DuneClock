@@ -56,21 +56,32 @@ public class DuneDreamService extends DreamService {
     }
 
     public static class BouncingClockView extends View {
-        private final Paint mainPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint secPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private static final long FADE_DURATION_MS = 160L;
 
-        private final Rect mainBounds = new Rect();
-        private final Rect colonBounds = new Rect();
-        private final Rect secBounds = new Rect();
+        private final Paint mainPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint secPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Rect textBounds = new Rect();
         private final Handler handler = new Handler(Looper.getMainLooper());
         private final Calendar calendar = Calendar.getInstance();
 
         private float x = -1f, y = -1f;
         private float vx = DEFAULT_SPEED;
         private float vy = DEFAULT_SPEED;
-        private int currentBrightness = DEFAULT_BRIGHTNESS;
+        private int baseBrightness = DEFAULT_BRIGHTNESS;
         private boolean running = false;
+
+        private String prevHoursStr = null;
+        private String currHoursStr = null;
+        private long hoursChangeTime = 0L;
+
+        private String prevMinutesStr = null;
+        private String currMinutesStr = null;
+        private long minutesChangeTime = 0L;
+
+        private String prevSecondsStr = null;
+        private String currSecondsStr = null;
+        private long secondsChangeTime = 0L;
 
         private final Runnable frameRunnable = new Runnable() {
             @Override
@@ -83,10 +94,10 @@ public class DuneDreamService extends DreamService {
 
         public BouncingClockView(Context context) {
             super(context);
-            Typeface boldTypeface = Typeface.create("sans-serif", Typeface.BOLD);
-            mainPaint.setTypeface(boldTypeface);
-            dotPaint.setTypeface(boldTypeface);
-            secPaint.setTypeface(boldTypeface);
+            Typeface tf = Typeface.create("sans-serif", Typeface.BOLD);
+            mainPaint.setTypeface(tf);
+            secPaint.setTypeface(tf);
+            dotPaint.setStyle(Paint.Style.FILL);
             reloadPreferences(context);
         }
 
@@ -98,18 +109,13 @@ public class DuneDreamService extends DreamService {
 
             if (brightness < 30) brightness = 30;
             if (brightness > 255) brightness = 255;
-
-            currentBrightness = brightness;
-            int color = Color.rgb(brightness, brightness, brightness);
+            baseBrightness = brightness;
 
             mainPaint.setTextSize((float) fontSize);
-            mainPaint.setColor(color);
-
-            dotPaint.setTextSize((float) fontSize);
-            dotPaint.setColor(color);
+            mainPaint.setColor(Color.rgb(brightness, brightness, brightness));
 
             secPaint.setTextSize(fontSize / 3f);
-            secPaint.setColor(color);
+            secPaint.setColor(Color.rgb(brightness, brightness, brightness));
 
             float dirX = (vx < 0) ? -1f : 1f;
             float dirY = (vy < 0) ? -1f : 1f;
@@ -143,22 +149,80 @@ public class DuneDreamService extends DreamService {
             super.onDetachedFromWindow();
         }
 
-        /**
-         * Вычисляет множитель яркости (от 0.0 до 1.0) с коротким плавным фронтом
-         * нарастания и затухания (160 мс), чтобы исключить резкое мерцание.
-         */
-        private float computeSmoothPulse(int millis) {
-            final float fadeMs = 160f;
-            if (millis < fadeMs) {
-                float t = millis / fadeMs;
-                return t * t * (3f - 2f * t);
-            } else if (millis < 500f) {
+        private float smoothstep(float edge0, float edge1, float val) {
+            if (val <= edge0) return 0f;
+            if (val >= edge1) return 1f;
+            float t = (val - edge0) / (edge1 - edge0);
+            return t * t * (3f - 2f * t);
+        }
+
+        private float computeBlinkFactor(int millisInSecond) {
+            float fade = (float) FADE_DURATION_MS;
+            if (millisInSecond < fade) {
+                return smoothstep(0f, fade, (float) millisInSecond);
+            } else if (millisInSecond < 500) {
                 return 1f;
-            } else if (millis < 500f + fadeMs) {
-                float t = 1f - (millis - 500f) / fadeMs;
-                return t * t * (3f - 2f * t);
+            } else if (millisInSecond < 500f + fade) {
+                return 1f - smoothstep(500f, 500f + fade, (float) millisInSecond);
             } else {
                 return 0f;
+            }
+        }
+
+        private void drawCrossfadeString(Canvas canvas, String prevStr, String currStr,
+                                         long changeTime, long now, float startX, float baselineY,
+                                         Paint paint, float slotAdvance) {
+            if (prevStr == null || prevStr.equals(currStr) || (now - changeTime) >= FADE_DURATION_MS) {
+                paint.setAlpha(255);
+                drawAlignedChars(canvas, currStr, startX, baselineY, paint, slotAdvance);
+                return;
+            }
+
+            float progress = smoothstep(0f, (float) FADE_DURATION_MS, (float) (now - changeTime));
+            int alphaOut = Math.round(255f * (1f - progress));
+            int alphaIn = Math.round(255f * progress);
+
+            int maxLen = Math.max(prevStr.length(), currStr.length());
+            int prevOffset = maxLen - prevStr.length();
+            int currOffset = maxLen - currStr.length();
+
+            for (int i = 0; i < maxLen; i++) {
+                char pCh = (i >= prevOffset) ? prevStr.charAt(i - prevOffset) : 0;
+                char cCh = (i >= currOffset) ? currStr.charAt(i - currOffset) : 0;
+                float slotCenter = startX + i * slotAdvance + slotAdvance * 0.5f;
+
+                if (pCh == cCh) {
+                    if (cCh != 0) {
+                        paint.setAlpha(255);
+                        String s = String.valueOf(cCh);
+                        float cw = paint.measureText(s);
+                        canvas.drawText(s, slotCenter - cw * 0.5f, baselineY, paint);
+                    }
+                } else {
+                    if (pCh != 0 && alphaOut > 0) {
+                        paint.setAlpha(alphaOut);
+                        String s = String.valueOf(pCh);
+                        float cw = paint.measureText(s);
+                        canvas.drawText(s, slotCenter - cw * 0.5f, baselineY, paint);
+                    }
+                    if (cCh != 0 && alphaIn > 0) {
+                        paint.setAlpha(alphaIn);
+                        String s = String.valueOf(cCh);
+                        float cw = paint.measureText(s);
+                        canvas.drawText(s, slotCenter - cw * 0.5f, baselineY, paint);
+                    }
+                }
+            }
+            paint.setAlpha(255);
+        }
+
+        private void drawAlignedChars(Canvas canvas, String str, float startX, float baselineY,
+                                      Paint paint, float slotAdvance) {
+            for (int i = 0; i < str.length(); i++) {
+                String s = String.valueOf(str.charAt(i));
+                float cw = paint.measureText(s);
+                float slotCenter = startX + i * slotAdvance + slotAdvance * 0.5f;
+                canvas.drawText(s, slotCenter - cw * 0.5f, baselineY, paint);
             }
         }
 
@@ -169,29 +233,57 @@ public class DuneDreamService extends DreamService {
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            calendar.setTimeInMillis(System.currentTimeMillis());
+            long now = System.currentTimeMillis();
+            calendar.setTimeInMillis(now);
             int hour = calendar.get(Calendar.HOUR_OF_DAY);
             int minute = calendar.get(Calendar.MINUTE);
             int second = calendar.get(Calendar.SECOND);
             int millis = calendar.get(Calendar.MILLISECOND);
 
-            String hourStr = String.format(Locale.US, "%d", hour);
-            String minStr = String.format(Locale.US, "%02d", minute);
-            String secStr = String.format(Locale.US, "%02d", second);
-            String fullMainStr = hourStr + ":" + minStr;
+            String hoursStr = String.valueOf(hour);
+            String minutesStr = String.format(Locale.US, "%02d", minute);
+            String secondsStr = String.format(Locale.US, "%02d", second);
 
-            mainPaint.getTextBounds(fullMainStr, 0, fullMainStr.length(), mainBounds);
-            mainPaint.getTextBounds(":", 0, 1, colonBounds);
-            secPaint.getTextBounds("00", 0, 2, secBounds);
+            if (currHoursStr == null) {
+                currHoursStr = hoursStr;
+                prevHoursStr = hoursStr;
+            } else if (!currHoursStr.equals(hoursStr)) {
+                prevHoursStr = currHoursStr;
+                currHoursStr = hoursStr;
+                hoursChangeTime = now;
+            }
 
-            float hourWidth = mainPaint.measureText(hourStr);
-            float colonWidth = mainPaint.measureText(":");
-            float minWidth = mainPaint.measureText(minStr);
-            float secGap = mainPaint.getTextSize() * 0.08f;
-            float secWidth = secPaint.measureText(secStr);
+            if (currMinutesStr == null) {
+                currMinutesStr = minutesStr;
+                prevMinutesStr = minutesStr;
+            } else if (!currMinutesStr.equals(minutesStr)) {
+                prevMinutesStr = currMinutesStr;
+                currMinutesStr = minutesStr;
+                minutesChangeTime = now;
+            }
 
-            float totalWidth = hourWidth + colonWidth + minWidth + secGap + secWidth;
-            float textHeight = mainBounds.height();
+            if (currSecondsStr == null) {
+                currSecondsStr = secondsStr;
+                prevSecondsStr = secondsStr;
+            } else if (!currSecondsStr.equals(secondsStr)) {
+                prevSecondsStr = currSecondsStr;
+                currSecondsStr = secondsStr;
+                secondsChangeTime = now;
+            }
+
+            mainPaint.getTextBounds("00:00", 0, 5, textBounds);
+            float textHeight = textBounds.height();
+
+            float mainDigitW = mainPaint.measureText("0");
+            float secDigitW = secPaint.measureText("0");
+
+            float hoursW = hoursStr.length() * mainDigitW;
+            float colonSpaceW = mainPaint.measureText(":");
+            float minutesW = 2f * mainDigitW;
+            float secGapW = secDigitW * 0.65f;
+            float secondsW = 2f * secDigitW;
+
+            float totalWidth = hoursW + colonSpaceW + minutesW + secGapW + secondsW;
 
             if (x < 0f || y < 0f) {
                 Random r = new Random();
@@ -220,42 +312,37 @@ public class DuneDreamService extends DreamService {
                 vy = -Math.abs(vy);
             }
 
-            // 1. Часы
-            canvas.drawText(hourStr, x, y, mainPaint);
+            drawCrossfadeString(canvas, prevHoursStr, currHoursStr, hoursChangeTime, now,
+                    x, y, mainPaint, mainDigitW);
 
-            // 2. Двоеточие с коротким плавным фронтом вспыхивания и погасания
-            float pulse = computeSmoothPulse(millis);
-            float topFactor = (second < 30) ? pulse : 1f;
-            float bottomFactor = (second < 30) ? 1f : pulse;
+            float blinkFactor = computeBlinkFactor(millis);
+            float topFactor = (second < 30) ? blinkFactor : 1f;
+            float bottomFactor = (second < 30) ? 1f : blinkFactor;
 
-            float colonX = x + hourWidth;
-            float midY = y + (colonBounds.top + colonBounds.bottom) / 2f;
+            float dotRadius = Math.max(3f, textHeight * 0.085f);
+            float colonCenterX = x + hoursW + colonSpaceW * 0.5f;
+            float topDotY = y - textHeight * 0.72f;
+            float bottomDotY = y - textHeight * 0.24f;
 
-            if (topFactor > 0.01f) {
-                int bTop = Math.round(currentBrightness * topFactor);
-                dotPaint.setColor(Color.rgb(bTop, bTop, bTop));
-                canvas.save();
-                canvas.clipRect(colonX - 20f, y + colonBounds.top - 40f, colonX + colonWidth + 20f, midY);
-                canvas.drawText(":", colonX, y, dotPaint);
-                canvas.restore();
+            int topBright = Math.round(baseBrightness * topFactor);
+            if (topBright > 0) {
+                dotPaint.setColor(Color.rgb(topBright, topBright, topBright));
+                canvas.drawCircle(colonCenterX, topDotY, dotRadius, dotPaint);
             }
 
-            if (bottomFactor > 0.01f) {
-                int bBot = Math.round(currentBrightness * bottomFactor);
-                dotPaint.setColor(Color.rgb(bBot, bBot, bBot));
-                canvas.save();
-                canvas.clipRect(colonX - 20f, midY, colonX + colonWidth + 20f, y + colonBounds.bottom + 40f);
-                canvas.drawText(":", colonX, y, dotPaint);
-                canvas.restore();
+            int bottomBright = Math.round(baseBrightness * bottomFactor);
+            if (bottomBright > 0) {
+                dotPaint.setColor(Color.rgb(bottomBright, bottomBright, bottomBright));
+                canvas.drawCircle(colonCenterX, bottomDotY, dotRadius, dotPaint);
             }
 
-            // 3. Минуты
-            float minX = colonX + colonWidth;
-            canvas.drawText(minStr, minX, y, mainPaint);
+            float minutesX = x + hoursW + colonSpaceW;
+            drawCrossfadeString(canvas, prevMinutesStr, currMinutesStr, minutesChangeTime, now,
+                    minutesX, y, mainPaint, mainDigitW);
 
-            // 4. Секунды (1/3 от основного шрифта)
-            float secX = minX + minWidth + secGap;
-            canvas.drawText(secStr, secX, y, secPaint);
+            float secondsX = minutesX + minutesW + secGapW;
+            drawCrossfadeString(canvas, prevSecondsStr, currSecondsStr, secondsChangeTime, now,
+                    secondsX, y, secPaint, secDigitW);
         }
     }
 }
