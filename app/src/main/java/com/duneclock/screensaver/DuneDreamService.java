@@ -11,8 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.service.dreams.DreamService;
 import android.view.View;
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.util.Calendar;
 import java.util.Locale;
 import java.util.Random;
 
@@ -57,9 +56,11 @@ public class DuneDreamService extends DreamService {
     }
 
     public static class BouncingClockView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final SimpleDateFormat sdf = new SimpleDateFormat("H:mm", Locale.getDefault());
-        private final Rect textBounds = new Rect();
+        private final Paint mainPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint secPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Rect mainBounds = new Rect();
+        private final Rect colonBounds = new Rect();
         private final Handler handler = new Handler(Looper.getMainLooper());
 
         private float x = -1f, y = -1f;
@@ -78,7 +79,10 @@ public class DuneDreamService extends DreamService {
 
         public BouncingClockView(Context context) {
             super(context);
-            paint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            Typeface boldTypeface = Typeface.create("sans-serif", Typeface.BOLD);
+            mainPaint.setTypeface(boldTypeface);
+            dotPaint.setTypeface(boldTypeface);
+            secPaint.setTypeface(boldTypeface);
             reloadPreferences(context);
         }
 
@@ -91,8 +95,15 @@ public class DuneDreamService extends DreamService {
             if (brightness < 30) brightness = 30;
             if (brightness > 255) brightness = 255;
 
-            paint.setTextSize((float) fontSize);
-            paint.setColor(Color.rgb(brightness, brightness, brightness));
+            int textColor = Color.rgb(brightness, brightness, brightness);
+            mainPaint.setTextSize((float) fontSize);
+            mainPaint.setColor(textColor);
+
+            dotPaint.setTextSize((float) fontSize);
+            dotPaint.setColor(textColor);
+
+            secPaint.setTextSize((float) fontSize / 3f);
+            secPaint.setColor(textColor);
 
             float dirX = (vx < 0) ? -1f : 1f;
             float dirY = (vy < 0) ? -1f : 1f;
@@ -133,15 +144,32 @@ public class DuneDreamService extends DreamService {
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            String time = sdf.format(new Date());
-            paint.getTextBounds(time, 0, time.length(), textBounds);
+            Calendar cal = Calendar.getInstance();
+            int hour = cal.get(Calendar.HOUR_OF_DAY);
+            int minute = cal.get(Calendar.MINUTE);
+            int second = cal.get(Calendar.SECOND);
+            int millis = cal.get(Calendar.MILLISECOND);
 
-            float textWidth = paint.measureText(time);
-            float textHeight = textBounds.height();
+            String hourStr = String.format(Locale.getDefault(), "%d", hour);
+            String colonStr = ":";
+            String minStr = String.format(Locale.getDefault(), "%02d", minute);
+            String secStr = String.format(Locale.getDefault(), "%02d", second);
+            String hmSample = hourStr + colonStr + minStr;
+
+            mainPaint.getTextBounds(hmSample, 0, hmSample.length(), mainBounds);
+            float textHeight = mainBounds.height();
+
+            float hourWidth = mainPaint.measureText(hourStr);
+            float colonWidth = mainPaint.measureText(colonStr);
+            float minWidth = mainPaint.measureText(minStr);
+            float secGap = mainPaint.getTextSize() * 0.08f;
+            float secWidth = secPaint.measureText(secStr);
+
+            float totalWidth = hourWidth + colonWidth + minWidth + secGap + secWidth;
 
             if (x < 0f || y < 0f) {
                 Random r = new Random();
-                int maxX = Math.max(1, (int) (w - textWidth));
+                int maxX = Math.max(1, (int) (w - totalWidth));
                 int maxY = Math.max(1, (int) (h - textHeight));
                 x = r.nextInt(maxX);
                 y = textHeight + r.nextInt(maxY);
@@ -153,8 +181,8 @@ public class DuneDreamService extends DreamService {
             if (x <= 0f) {
                 x = 0f;
                 vx = Math.abs(vx);
-            } else if (x + textWidth >= w) {
-                x = Math.max(0f, w - textWidth);
+            } else if (x + totalWidth >= w) {
+                x = Math.max(0f, w - totalWidth);
                 vx = -Math.abs(vx);
             }
 
@@ -166,7 +194,51 @@ public class DuneDreamService extends DreamService {
                 vy = -Math.abs(vy);
             }
 
-            canvas.drawText(time, x, y, paint);
+            // Рисуем часы
+            canvas.drawText(hourStr, x, y, mainPaint);
+
+            // Логика мигания точек двоеточия в такт секундам (500 мс горит, 500 мс погашена)
+            boolean pulseOn = millis < 500;
+            boolean topDotVisible;
+            boolean bottomDotVisible;
+
+            if (second < 30) {
+                // 00..29 сек: верхняя точка мигает, нижняя горит
+                topDotVisible = pulseOn;
+                bottomDotVisible = true;
+            } else {
+                // 30..59 сек: верхняя точка горит, нижняя мигает
+                topDotVisible = true;
+                bottomDotVisible = pulseOn;
+            }
+
+            mainPaint.getTextBounds(colonStr, 0, 1, colonBounds);
+            float colonX = x + hourWidth;
+            float colonTop = y + colonBounds.top;
+            float colonBottom = y + colonBounds.bottom;
+            float colonMidY = (colonTop + colonBottom) / 2f;
+
+            if (topDotVisible) {
+                canvas.save();
+                canvas.clipRect(colonX - 10f, colonTop - 20f, colonX + colonWidth + 10f, colonMidY);
+                canvas.drawText(colonStr, colonX, y, dotPaint);
+                canvas.restore();
+            }
+
+            if (bottomDotVisible) {
+                canvas.save();
+                canvas.clipRect(colonX - 10f, colonMidY, colonX + colonWidth + 10f, colonBottom + 20f);
+                canvas.drawText(colonStr, colonX, y, dotPaint);
+                canvas.restore();
+            }
+
+            // Рисуем минуты
+            float minX = colonX + colonWidth;
+            canvas.drawText(minStr, minX, y, mainPaint);
+
+            // Рисуем секунды правее минут (размер 1/3 от основного шрифта) на той же базовой линии
+            float secX = minX + minWidth + secGap;
+            canvas.drawText(secStr, secX, y, secPaint);
         }
     }
 }
