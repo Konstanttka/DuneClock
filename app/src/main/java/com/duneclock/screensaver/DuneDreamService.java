@@ -20,10 +20,14 @@ public class DuneDreamService extends DreamService {
     public static final String KEY_FONT_SIZE = "font_size";
     public static final String KEY_SPEED = "speed";
     public static final String KEY_BRIGHTNESS = "brightness";
+    public static final String KEY_BLINK_DOTS = "blink_dots";
+    public static final String KEY_SHOW_SECONDS = "show_seconds";
 
     public static final int DEFAULT_FONT_SIZE = 325;
     public static final float DEFAULT_SPEED = 0.88f;
     public static final int DEFAULT_BRIGHTNESS = 150;
+    public static final boolean DEFAULT_BLINK_DOTS = true;
+    public static final boolean DEFAULT_SHOW_SECONDS = true;
 
     private BouncingClockView clockView;
 
@@ -69,6 +73,8 @@ public class DuneDreamService extends DreamService {
         private float vx = DEFAULT_SPEED;
         private float vy = DEFAULT_SPEED;
         private int baseBrightness = DEFAULT_BRIGHTNESS;
+        private boolean blinkDots = DEFAULT_BLINK_DOTS;
+        private boolean showSeconds = DEFAULT_SHOW_SECONDS;
         private boolean running = false;
 
         private final String[] prevChars = new String[6];
@@ -97,6 +103,8 @@ public class DuneDreamService extends DreamService {
             int fontSize = prefs.getInt(KEY_FONT_SIZE, DEFAULT_FONT_SIZE);
             float speed = prefs.getFloat(KEY_SPEED, DEFAULT_SPEED);
             int brightness = prefs.getInt(KEY_BRIGHTNESS, DEFAULT_BRIGHTNESS);
+            blinkDots = prefs.getBoolean(KEY_BLINK_DOTS, DEFAULT_BLINK_DOTS);
+            showSeconds = prefs.getBoolean(KEY_SHOW_SECONDS, DEFAULT_SHOW_SECONDS);
 
             if (brightness < 30) brightness = 30;
             if (brightness > 255) brightness = 255;
@@ -204,7 +212,10 @@ public class DuneDreamService extends DreamService {
             float secGap = secDigitW * 0.45f;
 
             float hoursW = hourStr.length() * digitW;
-            float totalWidth = hoursW + colonW + (2f * digitW) + secGap + (2f * secDigitW);
+            float totalWidth = hoursW + colonW + (2f * digitW);
+            if (showSeconds) {
+                totalWidth += secGap + (2f * secDigitW);
+            }
 
             if (x < 0f || y < 0f) {
                 Random r = new Random();
@@ -248,20 +259,24 @@ public class DuneDreamService extends DreamService {
                 curX += digitW;
             }
 
-            // Точки двоеточия (мягкое мигание DOT_FADE_MS = 160 мс)
-            float blinkFactor;
-            if (millis < DOT_FADE_MS) {
-                blinkFactor = smoothStep(0f, (float) DOT_FADE_MS, (float) millis);
-            } else if (millis < 500) {
-                blinkFactor = 1f;
-            } else if (millis < 500 + DOT_FADE_MS) {
-                blinkFactor = 1f - smoothStep(500f, 500f + (float) DOT_FADE_MS, (float) millis);
-            } else {
-                blinkFactor = 0f;
-            }
+            // Точки двоеточия
+            float topFactor = 1f;
+            float bottomFactor = 1f;
 
-            float topFactor = (second < 30) ? blinkFactor : 1f;
-            float bottomFactor = (second < 30) ? 1f : blinkFactor;
+            if (blinkDots) {
+                float blinkFactor;
+                if (millis < DOT_FADE_MS) {
+                    blinkFactor = smoothStep(0f, (float) DOT_FADE_MS, (float) millis);
+                } else if (millis < 500) {
+                    blinkFactor = 1f;
+                } else if (millis < 500 + DOT_FADE_MS) {
+                    blinkFactor = 1f - smoothStep(500f, 500f + (float) DOT_FADE_MS, (float) millis);
+                } else {
+                    blinkFactor = 0f;
+                }
+                topFactor = (second < 30) ? blinkFactor : 1f;
+                bottomFactor = (second < 30) ? 1f : blinkFactor;
+            }
 
             float dotRadius = mainHeight * 0.085f;
             float dotCenterX = curX + (colonW / 2f);
@@ -289,10 +304,15 @@ public class DuneDreamService extends DreamService {
             curX += digitW;
 
             // Секунды (1/3 размера, плавная смена SEC_FADE_MS = 260 мс)
-            curX += secGap;
-            drawCrossfadeDigit(canvas, 4, secStr.substring(0, 1), curX, y, secPaint, secDigitW, now, SEC_FADE_MS);
-            curX += secDigitW;
-            drawCrossfadeDigit(canvas, 5, secStr.substring(1, 2), curX, y, secPaint, secDigitW, now, SEC_FADE_MS);
+            if (showSeconds) {
+                curX += secGap;
+                drawCrossfadeDigit(canvas, 4, secStr.substring(0, 1), curX, y, secPaint, secDigitW, now, SEC_FADE_MS);
+                curX += secDigitW;
+                drawCrossfadeDigit(canvas, 5, secStr.substring(1, 2), curX, y, secPaint, secDigitW, now, SEC_FADE_MS);
+            } else {
+                currChars[4] = null;
+                currChars[5] = null;
+            }
         }
     }
 }
