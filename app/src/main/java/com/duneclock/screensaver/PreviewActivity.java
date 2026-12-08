@@ -2,6 +2,7 @@ package com.duneclock.screensaver;
 
 import android.app.Activity;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -15,6 +16,8 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -48,6 +51,47 @@ public class PreviewActivity extends Activity {
         states.addState(new int[]{android.R.attr.state_pressed}, focused);
         states.addState(new int[]{}, normal);
         return states;
+    }
+
+    private StateListDrawable createFocusCheckBoxBg(int radiusPx) {
+        GradientDrawable focused = new GradientDrawable();
+        focused.setColor(Color.parseColor("#263238"));
+        focused.setCornerRadius(radiusPx);
+        focused.setStroke(3, Color.parseColor("#1E88E5"));
+
+        GradientDrawable normal = new GradientDrawable();
+        normal.setColor(Color.TRANSPARENT);
+        normal.setCornerRadius(radiusPx);
+        normal.setStroke(2, Color.TRANSPARENT);
+
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused}, focused);
+        states.addState(new int[]{android.R.attr.state_pressed}, focused);
+        states.addState(new int[]{}, normal);
+        return states;
+    }
+
+    private CheckBox createStyledCheckBox(String text, boolean checked) {
+        CheckBox cb = new CheckBox(this);
+        cb.setId(View.generateViewId());
+        cb.setText("  " + text);
+        cb.setChecked(checked);
+        cb.setTextColor(Color.parseColor("#E0E0E0"));
+        cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        cb.setFocusable(true);
+        cb.setFocusableInTouchMode(false);
+        cb.setPadding(16, 12, 20, 12);
+        cb.setBackground(createFocusCheckBoxBg(10));
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{}
+        };
+        int[] colors = new int[]{
+                Color.parseColor("#1E88E5"),
+                Color.parseColor("#9E9E9E")
+        };
+        cb.setButtonTintList(new ColorStateList(states, colors));
+        return cb;
     }
 
     private Button createStepButton(String symbol) {
@@ -155,6 +199,9 @@ public class PreviewActivity extends Activity {
         if (savedBright < minBright) savedBright = minBright;
         if (savedBright > maxBright) savedBright = maxBright;
 
+        boolean savedBlinkDots = prefs.getBoolean(DuneDreamService.KEY_BLINK_DOTS, DuneDreamService.DEFAULT_BLINK_DOTS);
+        boolean savedShowSeconds = prefs.getBoolean(DuneDreamService.KEY_SHOW_SECONDS, DuneDreamService.DEFAULT_SHOW_SECONDS);
+
         ScrollView scrollView = new ScrollView(this);
         scrollView.setBackgroundColor(Color.parseColor("#121212"));
         scrollView.setFillViewport(true);
@@ -162,7 +209,7 @@ public class PreviewActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(60, 32, 60, 32);
+        root.setPadding(60, 28, 60, 28);
 
         TextView title = new TextView(this);
         title.setText("Параметры");
@@ -174,12 +221,12 @@ public class PreviewActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        titleParams.bottomMargin = 24;
+        titleParams.bottomMargin = 20;
         root.addView(title, titleParams);
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(36, 26, 36, 26);
+        card.setPadding(36, 24, 36, 24);
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(Color.parseColor("#1E1E1E"));
         cardBg.setCornerRadius(16);
@@ -226,7 +273,7 @@ public class PreviewActivity extends Activity {
         });
 
         float sizeCenterRatio = (float) defaultSizeProgress / (float) maxSizeProgress;
-        card.addView(createControlRow(sizeMinus, wrapSeekBarWithCenterMark(sizeSeek, sizeCenterRatio), sizePlus), createRowParams(20));
+        card.addView(createControlRow(sizeMinus, wrapSeekBarWithCenterMark(sizeSeek, sizeCenterRatio), sizePlus), createRowParams(18));
 
         // 2. Скорость движения (+-50%)
         final TextView speedLabel = new TextView(this);
@@ -270,7 +317,7 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        card.addView(createControlRow(speedMinus, wrapSeekBarWithCenterMark(speedSeek, 0.50f), speedPlus), createRowParams(20));
+        card.addView(createControlRow(speedMinus, wrapSeekBarWithCenterMark(speedSeek, 0.50f), speedPlus), createRowParams(18));
 
         // 3. Яркость цифр
         final TextView brightLabel = new TextView(this);
@@ -313,13 +360,51 @@ public class PreviewActivity extends Activity {
         });
 
         float brightCenterRatio = (float) defaultBrightProgress / (float) maxBrightProgress;
-        card.addView(createControlRow(brightMinus, wrapSeekBarWithCenterMark(brightSeek, brightCenterRatio), brightPlus), createRowParams(6));
+        card.addView(createControlRow(brightMinus, wrapSeekBarWithCenterMark(brightSeek, brightCenterRatio), brightPlus), createRowParams(16));
+
+        // --- Два чекбокса ниже регуляторов ---
+        LinearLayout checkRow = new LinearLayout(this);
+        checkRow.setOrientation(LinearLayout.HORIZONTAL);
+        checkRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final CheckBox blinkDotsCheck = createStyledCheckBox("Мигание точек", savedBlinkDots);
+        blinkDotsCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                prefs.edit().putBoolean(DuneDreamService.KEY_BLINK_DOTS, isChecked).apply();
+            }
+        });
+
+        final CheckBox showSecondsCheck = createStyledCheckBox("Показывать секунды", savedShowSeconds);
+        showSecondsCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                prefs.edit().putBoolean(DuneDreamService.KEY_SHOW_SECONDS, isChecked).apply();
+            }
+        });
+
+        LinearLayout.LayoutParams cbLeftLp = new LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1.0f
+        );
+        cbLeftLp.rightMargin = 16;
+        checkRow.addView(blinkDotsCheck, cbLeftLp);
+
+        LinearLayout.LayoutParams cbRightLp = new LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1.0f
+        );
+        checkRow.addView(showSecondsCheck, cbRightLp);
+
+        card.addView(checkRow);
 
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                 900,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        cardParams.bottomMargin = 24;
+        cardParams.bottomMargin = 22;
         root.addView(card, cardParams);
 
         // --- Нижний ряд кнопок: Сброс и Тест скринсейвера ---
@@ -347,6 +432,8 @@ public class PreviewActivity extends Activity {
                 sizeSeek.setProgress(defaultSizeProgress);
                 speedSeek.setProgress(defaultSpeedProgress);
                 brightSeek.setProgress(defaultBrightProgress);
+                blinkDotsCheck.setChecked(DuneDreamService.DEFAULT_BLINK_DOTS);
+                showSecondsCheck.setChecked(DuneDreamService.DEFAULT_SHOW_SECONDS);
             }
         });
 
@@ -401,14 +488,22 @@ public class PreviewActivity extends Activity {
 
         brightMinus.setNextFocusUpId(speedMinus.getId());
         brightMinus.setNextFocusRightId(brightPlus.getId());
-        brightMinus.setNextFocusDownId(resetBtn.getId());
+        brightMinus.setNextFocusDownId(blinkDotsCheck.getId());
         brightPlus.setNextFocusUpId(speedPlus.getId());
         brightPlus.setNextFocusLeftId(brightMinus.getId());
-        brightPlus.setNextFocusDownId(testBtn.getId());
+        brightPlus.setNextFocusDownId(showSecondsCheck.getId());
 
-        resetBtn.setNextFocusUpId(brightMinus.getId());
+        blinkDotsCheck.setNextFocusUpId(brightMinus.getId());
+        blinkDotsCheck.setNextFocusRightId(showSecondsCheck.getId());
+        blinkDotsCheck.setNextFocusDownId(resetBtn.getId());
+
+        showSecondsCheck.setNextFocusUpId(brightPlus.getId());
+        showSecondsCheck.setNextFocusLeftId(blinkDotsCheck.getId());
+        showSecondsCheck.setNextFocusDownId(testBtn.getId());
+
+        resetBtn.setNextFocusUpId(blinkDotsCheck.getId());
         resetBtn.setNextFocusRightId(testBtn.getId());
-        testBtn.setNextFocusUpId(brightPlus.getId());
+        testBtn.setNextFocusUpId(showSecondsCheck.getId());
         testBtn.setNextFocusLeftId(resetBtn.getId());
 
         scrollView.addView(root);
@@ -421,7 +516,7 @@ public class PreviewActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        rowParams.topMargin = 10;
+        rowParams.topMargin = 8;
         rowParams.bottomMargin = bottomMargin;
         return rowParams;
     }
