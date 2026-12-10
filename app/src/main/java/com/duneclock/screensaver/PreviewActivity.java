@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -33,6 +34,10 @@ public class PreviewActivity extends Activity {
     private int startIdx = 8; // 23:00
     private int endIdx = 16;  // 07:00
 
+    private boolean isCompact = false;
+    private int screenW = 1280;
+    private int screenH = 720;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -50,7 +55,7 @@ public class PreviewActivity extends Activity {
         return 8;
     }
 
-    private StateListDrawable createFocusButtonBg(int normalColor, int focusedColor, int radiusPx) {
+    private StateListDrawable createFocusButtonBg(int normalColor, int focusedColor, int borderColor, int radiusPx) {
         GradientDrawable focused = new GradientDrawable();
         focused.setColor(focusedColor);
         focused.setCornerRadius(radiusPx);
@@ -59,7 +64,7 @@ public class PreviewActivity extends Activity {
         GradientDrawable normal = new GradientDrawable();
         normal.setColor(normalColor);
         normal.setCornerRadius(radiusPx);
-        normal.setStroke(2, Color.parseColor("#555555"));
+        normal.setStroke(2, borderColor);
 
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[]{android.R.attr.state_focused}, focused);
@@ -71,12 +76,12 @@ public class PreviewActivity extends Activity {
     private StateListDrawable createFocusRowBg() {
         GradientDrawable focused = new GradientDrawable();
         focused.setColor(Color.parseColor("#2A3B4D"));
-        focused.setCornerRadius(12);
+        focused.setCornerRadius(10);
         focused.setStroke(3, Color.parseColor("#1E88E5"));
 
         GradientDrawable normal = new GradientDrawable();
         normal.setColor(Color.TRANSPARENT);
-        normal.setCornerRadius(12);
+        normal.setCornerRadius(10);
 
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[]{android.R.attr.state_focused}, focused);
@@ -85,39 +90,47 @@ public class PreviewActivity extends Activity {
         return states;
     }
 
-    private Button createStepButton(String symbol, int widthPx) {
-        Button btn = new Button(this);
+    /**
+     * TextView с Gravity.CENTER и нулевыми отступами вместо Button —
+     * гарантирует идеальное центрирование символов «−» и «+» на любом экране.
+     */
+    private TextView createStepButton(String symbol, int borderColor, float textSp) {
+        TextView btn = new TextView(this);
         btn.setId(View.generateViewId());
         btn.setText(symbol);
         btn.setTextColor(Color.WHITE);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setGravity(Gravity.CENTER);
+        btn.setIncludeFontPadding(false);
+        btn.setClickable(true);
         btn.setFocusable(true);
         btn.setFocusableInTouchMode(false);
         btn.setPadding(0, 0, 0, 0);
         btn.setBackground(createFocusButtonBg(
                 Color.parseColor("#2E2E2E"),
                 Color.parseColor("#1E88E5"),
-                12
+                borderColor,
+                10
         ));
         return btn;
     }
 
-    private CheckBox createStyledCheckBox(String text, boolean checked) {
+    private CheckBox createStyledCheckBox(String text, boolean checked, float textSp, int padV) {
         CheckBox cb = new CheckBox(this);
         cb.setId(View.generateViewId());
         cb.setText("  " + text);
         cb.setChecked(checked);
         cb.setTextColor(Color.parseColor("#E0E0E0"));
-        cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
         cb.setFocusable(true);
         cb.setFocusableInTouchMode(false);
-        cb.setPadding(16, 12, 16, 12);
+        cb.setPadding(12, padV, 12, padV);
         cb.setBackground(createFocusRowBg());
         return cb;
     }
 
-    private FrameLayout wrapSeekBarWithCenterMark(final SeekBar seekBar, final float defaultRatio) {
+    private FrameLayout wrapSeekBarWithCenterMark(final SeekBar seekBar, final float defaultRatio, int heightPx) {
         FrameLayout wrapper = new FrameLayout(this);
 
         View tickView = new View(this) {
@@ -133,16 +146,17 @@ public class PreviewActivity extends Activity {
 
                 float tickX = padLeft + trackWidth * defaultRatio;
                 tickPaint.setColor(Color.WHITE);
-                tickPaint.setStrokeWidth(4f);
+                tickPaint.setStrokeWidth(3.5f);
 
-                canvas.drawLine(tickX, 0f, tickX, 12f, tickPaint);
-                canvas.drawLine(tickX, getHeight() - 12f, tickX, getHeight(), tickPaint);
+                float tickLen = Math.max(8f, getHeight() * 0.22f);
+                canvas.drawLine(tickX, 0f, tickX, tickLen, tickPaint);
+                canvas.drawLine(tickX, getHeight() - tickLen, tickX, getHeight(), tickPaint);
             }
         };
 
         FrameLayout.LayoutParams tickLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                56
+                heightPx
         );
         wrapper.addView(tickView, tickLp);
 
@@ -175,24 +189,24 @@ public class PreviewActivity extends Activity {
         private final Paint endThumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        private int draggingThumb = 0; // 0 = нет, 1 = старт, 2 = стоп
+        private int draggingThumb = 0;
         private Runnable onChangedCallback;
 
         public DualHourRangeView(android.content.Context context) {
             super(context);
             trackPaint.setColor(Color.parseColor("#4A4A4A"));
-            trackPaint.setStrokeWidth(8f);
+            trackPaint.setStrokeWidth(7f);
             trackPaint.setStrokeCap(Paint.Cap.ROUND);
 
             activePaint.setColor(Color.parseColor("#FFB300"));
-            activePaint.setStrokeWidth(10f);
+            activePaint.setStrokeWidth(9f);
             activePaint.setStrokeCap(Paint.Cap.ROUND);
 
             tickPaint.setColor(Color.parseColor("#9E9E9E"));
             tickPaint.setStrokeWidth(2f);
 
             textPaint.setColor(Color.parseColor("#B0B0B0"));
-            textPaint.setTextSize(18f);
+            textPaint.setTextSize(isCompact ? 14f : 17f);
             textPaint.setTextAlign(Paint.Align.CENTER);
 
             startThumbPaint.setColor(Color.parseColor("#2196F3")); // Синий маркер включения
@@ -200,7 +214,7 @@ public class PreviewActivity extends Activity {
 
             borderPaint.setColor(Color.WHITE);
             borderPaint.setStyle(Paint.Style.STROKE);
-            borderPaint.setStrokeWidth(3f);
+            borderPaint.setStrokeWidth(2.5f);
         }
 
         public void setOnChangedCallback(Runnable cb) {
@@ -210,45 +224,42 @@ public class PreviewActivity extends Activity {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float pad = 22f;
+            float pad = 18f;
             float w = getWidth() - 2f * pad;
             if (w <= 0) return;
 
-            float trackY = 24f;
+            float trackY = isCompact ? 18f : 22f;
             float stepW = w / TOTAL_NIGHT_STEPS;
 
-            // Фоновая линия
             canvas.drawLine(pad, trackY, pad + w, trackY, trackPaint);
 
-            // Деления часов (15..09) и подписи каждые 3 часа
             for (int i = 0; i <= TOTAL_NIGHT_STEPS; i++) {
                 float tx = pad + i * stepW;
                 boolean isMajor = (i % 3 == 0);
-                float tickLen = isMajor ? 12f : 6f;
-                canvas.drawLine(tx, trackY + 10f, tx, trackY + 10f + tickLen, tickPaint);
+                float tickLen = isMajor ? (isCompact ? 9f : 11f) : 5f;
+                canvas.drawLine(tx, trackY + 8f, tx, trackY + 8f + tickLen, tickPaint);
                 if (isMajor) {
                     int h = indexToHour(i);
-                    canvas.drawText(String.format(java.util.Locale.US, "%02d", h), tx, trackY + 40f, textPaint);
+                    canvas.drawText(String.format(java.util.Locale.US, "%02d", h), tx, trackY + (isCompact ? 31f : 37f), textPaint);
                 }
             }
 
             float startX = pad + startIdx * stepW;
             float endX = pad + endIdx * stepW;
 
-            // Активный ночной отрезок между маркерами
             canvas.drawLine(startX, trackY, endX, trackY, activePaint);
 
-            // Левый маркер (включение) и правый маркер (выключение)
-            canvas.drawCircle(startX, trackY, 14f, startThumbPaint);
-            canvas.drawCircle(startX, trackY, 14f, borderPaint);
+            float radius = isCompact ? 11f : 13f;
+            canvas.drawCircle(startX, trackY, radius, startThumbPaint);
+            canvas.drawCircle(startX, trackY, radius, borderPaint);
 
-            canvas.drawCircle(endX, trackY, 14f, endThumbPaint);
-            canvas.drawCircle(endX, trackY, 14f, borderPaint);
+            canvas.drawCircle(endX, trackY, radius, endThumbPaint);
+            canvas.drawCircle(endX, trackY, radius, borderPaint);
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            float pad = 22f;
+            float pad = 18f;
             float w = getWidth() - 2f * pad;
             if (w <= 0) return false;
             float stepW = w / TOTAL_NIGHT_STEPS;
@@ -306,6 +317,30 @@ public class PreviewActivity extends Activity {
             testView.stopAnimationLoop();
             testView = null;
         }
+
+        // Измеряем экран для адаптивной компоновки (планшет / ТВ)
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        screenW = dm.widthPixels;
+        screenH = dm.heightPixels;
+        isCompact = (screenH < 880);
+
+        final int cardWidth = Math.min(Math.round(screenW * 0.86f), 1120);
+        final float titleSp = isCompact ? 21f : 26f;
+        final float labelSp = isCompact ? 14.5f : 17.5f;
+        final float btnTextSp = isCompact ? 17f : 20f;
+        final float bottomBtnSp = isCompact ? 16f : 19f;
+
+        final int stepBtnW = isCompact ? 50 : 62;
+        final int stepBtnH = isCompact ? 38 : 48;
+        final int smallBtnW = isCompact ? 42 : 52;
+        final int smallBtnH = isCompact ? 38 : 48;
+
+        final int rowGap = isCompact ? 6 : 14;
+        final int topMarginRow = isCompact ? 2 : 6;
+        final int checkPadV = isCompact ? 4 : 9;
+        final int cardPadV = isCompact ? 12 : 20;
+        final int cardPadH = isCompact ? 22 : 32;
+        final int rootPadV = isCompact ? 10 : 22;
 
         final SharedPreferences prefs = getSharedPreferences(DuneDreamService.PREFS_NAME, MODE_PRIVATE);
 
@@ -373,33 +408,37 @@ public class PreviewActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(48, 24, 48, 24);
+        root.setPadding(24, rootPadV, 24, rootPadV);
 
         TextView title = new TextView(this);
         title.setText("Параметры");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSp);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        titleParams.bottomMargin = 18;
+        titleParams.bottomMargin = isCompact ? 8 : 16;
         root.addView(title, titleParams);
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(32, 22, 32, 22);
+        card.setPadding(cardPadH, cardPadV, cardPadH, cardPadV);
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(Color.parseColor("#1E1E1E"));
-        cardBg.setCornerRadius(16);
+        cardBg.setCornerRadius(14);
         card.setBackground(cardBg);
+
+        int defaultBorder = Color.parseColor("#555555");
+        int startBorder = Color.parseColor("#2196F3"); // Синяя окантовка для кнопок начала ночи
+        int endBorder = Color.parseColor("#FF7043");   // Оранжевая окантовка для кнопок конца ночи
 
         // --- 1. Размер шрифта ---
         final TextView sizeLabel = new TextView(this);
         sizeLabel.setTextColor(Color.parseColor("#E0E0E0"));
-        sizeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        sizeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp);
         updateSizeLabel(sizeLabel, savedSize);
         card.addView(sizeLabel);
 
@@ -418,7 +457,7 @@ public class PreviewActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
 
-        final Button sizeMinus = createStepButton("−", 64);
+        final TextView sizeMinus = createStepButton("−", defaultBorder, btnTextSp);
         sizeMinus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -426,7 +465,7 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        final Button sizePlus = createStepButton("+", 64);
+        final TextView sizePlus = createStepButton("+", defaultBorder, btnTextSp);
         sizePlus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -435,12 +474,15 @@ public class PreviewActivity extends Activity {
         });
 
         float sizeCenterRatio = (float) defaultSizeProgress / (float) maxSizeProgress;
-        card.addView(createControlRow(sizeMinus, wrapSeekBarWithCenterMark(sizeSeek, sizeCenterRatio), sizePlus), createRowParams(16));
+        card.addView(
+                createControlRow(sizeMinus, wrapSeekBarWithCenterMark(sizeSeek, sizeCenterRatio, stepBtnH), sizePlus, stepBtnW, stepBtnH),
+                createRowParams(topMarginRow, rowGap)
+        );
 
         // --- 2. Скорость движения ---
         final TextView speedLabel = new TextView(this);
         speedLabel.setTextColor(Color.parseColor("#E0E0E0"));
-        speedLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        speedLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp);
         updateSpeedLabel(speedLabel, savedSpeed);
         card.addView(speedLabel);
 
@@ -461,7 +503,7 @@ public class PreviewActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
 
-        final Button speedMinus = createStepButton("−", 64);
+        final TextView speedMinus = createStepButton("−", defaultBorder, btnTextSp);
         speedMinus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -469,7 +511,7 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        final Button speedPlus = createStepButton("+", 64);
+        final TextView speedPlus = createStepButton("+", defaultBorder, btnTextSp);
         speedPlus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -477,14 +519,17 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        card.addView(createControlRow(speedMinus, wrapSeekBarWithCenterMark(speedSeek, 0.50f), speedPlus), createRowParams(16));
+        card.addView(
+                createControlRow(speedMinus, wrapSeekBarWithCenterMark(speedSeek, 0.50f, stepBtnH), speedPlus, stepBtnW, stepBtnH),
+                createRowParams(topMarginRow, rowGap)
+        );
 
         // --- 3. Яркость цифр / Яркость днём ---
-        final CheckBox nightCheck = createStyledCheckBox("Ночной режим", savedNightEnabled);
+        final CheckBox nightCheck = createStyledCheckBox("Ночной режим", savedNightEnabled, labelSp, checkPadV);
 
         final TextView brightLabel = new TextView(this);
         brightLabel.setTextColor(Color.parseColor("#E0E0E0"));
-        brightLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        brightLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp);
         updateBrightLabel(brightLabel, savedBright, savedNightEnabled);
         card.addView(brightLabel);
 
@@ -503,7 +548,7 @@ public class PreviewActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
 
-        final Button brightMinus = createStepButton("−", 64);
+        final TextView brightMinus = createStepButton("−", defaultBorder, btnTextSp);
         brightMinus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -511,7 +556,7 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        final Button brightPlus = createStepButton("+", 64);
+        final TextView brightPlus = createStepButton("+", defaultBorder, btnTextSp);
         brightPlus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -520,31 +565,34 @@ public class PreviewActivity extends Activity {
         });
 
         float brightCenterRatio = (float) defaultBrightProgress / (float) maxBrightProgress;
-        card.addView(createControlRow(brightMinus, wrapSeekBarWithCenterMark(brightSeek, brightCenterRatio), brightPlus), createRowParams(10));
+        card.addView(
+                createControlRow(brightMinus, wrapSeekBarWithCenterMark(brightSeek, brightCenterRatio, stepBtnH), brightPlus, stepBtnW, stepBtnH),
+                createRowParams(topMarginRow, isCompact ? 4 : 8)
+        );
 
         // --- 4. Чекбокс "Ночной режим" ---
         LinearLayout.LayoutParams nightCheckLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        nightCheckLp.bottomMargin = 8;
+        nightCheckLp.bottomMargin = isCompact ? 4 : 6;
         card.addView(nightCheck, nightCheckLp);
 
         // --- Контейнер ночных настроек (раскрывается при включении чекбокса) ---
         final LinearLayout nightContainer = new LinearLayout(this);
         nightContainer.setOrientation(LinearLayout.VERTICAL);
-        nightContainer.setPadding(16, 12, 16, 12);
+        nightContainer.setPadding(isCompact ? 12 : 16, isCompact ? 8 : 10, isCompact ? 12 : 16, isCompact ? 8 : 10);
         GradientDrawable nightBg = new GradientDrawable();
         nightBg.setColor(Color.parseColor("#161A20"));
-        nightBg.setCornerRadius(12);
+        nightBg.setCornerRadius(10);
         nightBg.setStroke(1, Color.parseColor("#2E3744"));
         nightContainer.setBackground(nightBg);
         nightContainer.setVisibility(savedNightEnabled ? View.VISIBLE : View.GONE);
 
-        // 4а. Время ночного режима (с 15:00 до 09:00, 2 маркера, по 2 кнопки слева и справа)
+        // 4а. Время ночного режима
         final TextView nightTimeLabel = new TextView(this);
         nightTimeLabel.setTextColor(Color.parseColor("#E0E0E0"));
-        nightTimeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        nightTimeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp);
         updateNightTimeLabel(nightTimeLabel);
         nightContainer.addView(nightTimeLabel);
 
@@ -560,7 +608,7 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        final Button startMinus = createStepButton("−", 52);
+        final TextView startMinus = createStepButton("−", startBorder, btnTextSp);
         startMinus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -573,7 +621,7 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        final Button startPlus = createStepButton("+", 52);
+        final TextView startPlus = createStepButton("+", startBorder, btnTextSp);
         startPlus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -586,7 +634,7 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        final Button endMinus = createStepButton("−", 52);
+        final TextView endMinus = createStepButton("−", endBorder, btnTextSp);
         endMinus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -599,7 +647,7 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        final Button endPlus = createStepButton("+", 52);
+        final TextView endPlus = createStepButton("+", endBorder, btnTextSp);
         endPlus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -616,31 +664,31 @@ public class PreviewActivity extends Activity {
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
         timeRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout.LayoutParams smallBtnLp = new LinearLayout.LayoutParams(52, 52);
-        smallBtnLp.rightMargin = 6;
+        LinearLayout.LayoutParams smallBtnLp = new LinearLayout.LayoutParams(smallBtnW, smallBtnH);
+        smallBtnLp.rightMargin = 5;
         timeRow.addView(startMinus, smallBtnLp);
 
-        LinearLayout.LayoutParams smallBtnLp2 = new LinearLayout.LayoutParams(52, 52);
+        LinearLayout.LayoutParams smallBtnLp2 = new LinearLayout.LayoutParams(smallBtnW, smallBtnH);
         timeRow.addView(startPlus, smallBtnLp2);
 
-        LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(0, 68, 1.0f);
-        rangeLp.leftMargin = 10;
-        rangeLp.rightMargin = 10;
+        LinearLayout.LayoutParams rangeLp = new LinearLayout.LayoutParams(0, isCompact ? 54 : 64, 1.0f);
+        rangeLp.leftMargin = 8;
+        rangeLp.rightMargin = 8;
         timeRow.addView(dualRangeView, rangeLp);
 
-        LinearLayout.LayoutParams smallBtnLp3 = new LinearLayout.LayoutParams(52, 52);
-        smallBtnLp3.rightMargin = 6;
+        LinearLayout.LayoutParams smallBtnLp3 = new LinearLayout.LayoutParams(smallBtnW, smallBtnH);
+        smallBtnLp3.rightMargin = 5;
         timeRow.addView(endMinus, smallBtnLp3);
 
-        LinearLayout.LayoutParams smallBtnLp4 = new LinearLayout.LayoutParams(52, 52);
+        LinearLayout.LayoutParams smallBtnLp4 = new LinearLayout.LayoutParams(smallBtnW, smallBtnH);
         timeRow.addView(endPlus, smallBtnLp4);
 
-        nightContainer.addView(timeRow, createRowParams(14));
+        nightContainer.addView(timeRow, createRowParams(topMarginRow, isCompact ? 6 : 12));
 
         // 4б. Яркость ночного режима
         final TextView nightBrightLabel = new TextView(this);
         nightBrightLabel.setTextColor(Color.parseColor("#E0E0E0"));
-        nightBrightLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        nightBrightLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp);
         updateNightBrightLabel(nightBrightLabel, savedNightBright);
         nightContainer.addView(nightBrightLabel);
 
@@ -659,7 +707,7 @@ public class PreviewActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
 
-        final Button nightBrightMinus = createStepButton("−", 64);
+        final TextView nightBrightMinus = createStepButton("−", defaultBorder, btnTextSp);
         nightBrightMinus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -667,7 +715,7 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        final Button nightBrightPlus = createStepButton("+", 64);
+        final TextView nightBrightPlus = createStepButton("+", defaultBorder, btnTextSp);
         nightBrightPlus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -676,17 +724,20 @@ public class PreviewActivity extends Activity {
         });
 
         float nightBrightCenterRatio = (float) defaultNightBrightProgress / (float) maxNightBrightProgress;
-        nightContainer.addView(createControlRow(nightBrightMinus, wrapSeekBarWithCenterMark(nightBrightSeek, nightBrightCenterRatio), nightBrightPlus), createRowParams(4));
+        nightContainer.addView(
+                createControlRow(nightBrightMinus, wrapSeekBarWithCenterMark(nightBrightSeek, nightBrightCenterRatio, stepBtnH), nightBrightPlus, stepBtnW, stepBtnH),
+                createRowParams(topMarginRow, 2)
+        );
 
         LinearLayout.LayoutParams nightContLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        nightContLp.bottomMargin = 10;
+        nightContLp.bottomMargin = isCompact ? 4 : 8;
         card.addView(nightContainer, nightContLp);
 
         // --- 5. Старые чекбоксы: Мигание точек и Показывать секунды ---
-        final CheckBox blinkDotsCheck = createStyledCheckBox("Мигание точек", savedBlinkDots);
+        final CheckBox blinkDotsCheck = createStyledCheckBox("Мигание точек", savedBlinkDots, labelSp, checkPadV);
         blinkDotsCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
@@ -694,7 +745,7 @@ public class PreviewActivity extends Activity {
             }
         });
 
-        final CheckBox showSecondsCheck = createStyledCheckBox("Показывать секунды", savedShowSeconds);
+        final CheckBox showSecondsCheck = createStyledCheckBox("Показывать секунды", savedShowSeconds, labelSp, checkPadV);
         showSecondsCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
@@ -706,7 +757,7 @@ public class PreviewActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        checkLp.bottomMargin = 6;
+        checkLp.bottomMargin = isCompact ? 2 : 4;
         card.addView(blinkDotsCheck, checkLp);
 
         LinearLayout.LayoutParams checkLp2 = new LinearLayout.LayoutParams(
@@ -716,10 +767,10 @@ public class PreviewActivity extends Activity {
         card.addView(showSecondsCheck, checkLp2);
 
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-                940,
+                cardWidth,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        cardParams.bottomMargin = 20;
+        cardParams.bottomMargin = isCompact ? 10 : 18;
         root.addView(card, cardParams);
 
         // --- 6. Нижний ряд кнопок: Сброс и Тест скринсейвера ---
@@ -731,15 +782,16 @@ public class PreviewActivity extends Activity {
         resetBtn.setId(View.generateViewId());
         resetBtn.setText("Сброс");
         resetBtn.setTextColor(Color.WHITE);
-        resetBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        resetBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, bottomBtnSp);
         resetBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        resetBtn.setPadding(40, 16, 40, 16);
+        resetBtn.setPadding(isCompact ? 28 : 40, isCompact ? 10 : 14, isCompact ? 28 : 40, isCompact ? 10 : 14);
         resetBtn.setFocusable(true);
         resetBtn.setFocusableInTouchMode(false);
         resetBtn.setBackground(createFocusButtonBg(
                 Color.parseColor("#2A2A2A"),
                 Color.parseColor("#D32F2F"),
-                14
+                defaultBorder,
+                12
         ));
         resetBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -766,15 +818,16 @@ public class PreviewActivity extends Activity {
         testBtn.setId(View.generateViewId());
         testBtn.setText("Тест скринсейвера");
         testBtn.setTextColor(Color.WHITE);
-        testBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        testBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, bottomBtnSp);
         testBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        testBtn.setPadding(48, 16, 48, 16);
+        testBtn.setPadding(isCompact ? 32 : 48, isCompact ? 10 : 14, isCompact ? 32 : 48, isCompact ? 10 : 14);
         testBtn.setFocusable(true);
         testBtn.setFocusableInTouchMode(false);
         testBtn.setBackground(createFocusButtonBg(
                 Color.parseColor("#2A2A2A"),
                 Color.parseColor("#1E88E5"),
-                14
+                defaultBorder,
+                12
         ));
         testBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -787,7 +840,7 @@ public class PreviewActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        resetLp.rightMargin = 28;
+        resetLp.rightMargin = 24;
         bottomRow.addView(resetBtn, resetLp);
 
         LinearLayout.LayoutParams testLp = new LinearLayout.LayoutParams(
@@ -855,7 +908,7 @@ public class PreviewActivity extends Activity {
         // Чекбокс Ночной режим
         nightCheck.setNextFocusUpId(brightMinus.getId());
 
-        // Ряд ночного времени (4 кнопки: startMinus, startPlus, endMinus, endPlus)
+        // Ряд ночного времени
         startMinus.setNextFocusRightId(startPlus.getId());
         startMinus.setNextFocusDownId(nightBrightMinus.getId());
 
@@ -894,22 +947,22 @@ public class PreviewActivity extends Activity {
         testBtn.requestFocus();
     }
 
-    private LinearLayout.LayoutParams createRowParams(int bottomMargin) {
+    private LinearLayout.LayoutParams createRowParams(int topMargin, int bottomMargin) {
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        rowParams.topMargin = 8;
+        rowParams.topMargin = topMargin;
         rowParams.bottomMargin = bottomMargin;
         return rowParams;
     }
 
-    private LinearLayout createControlRow(Button minusBtn, View seekWrapper, Button plusBtn) {
+    private LinearLayout createControlRow(View minusBtn, View seekWrapper, View plusBtn, int btnW, int btnH) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(64, 52);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(btnW, btnH);
         row.addView(minusBtn, btnLp);
 
         LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(
@@ -917,8 +970,8 @@ public class PreviewActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 1.0f
         );
-        seekLp.leftMargin = 14;
-        seekLp.rightMargin = 14;
+        seekLp.leftMargin = 12;
+        seekLp.rightMargin = 12;
         row.addView(seekWrapper, seekLp);
 
         row.addView(plusBtn, btnLp);
